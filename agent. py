@@ -1,122 +1,301 @@
+
 import os
 import sys
 import time
-from openai import OpenAI, RateLimitError
+from getpass import getpass
 
-# ============================================
-# AUTO-DETECT PROVIDER FROM API KEY
-# ============================================
-def detect_provider(api_key: str):
+from openai import OpenAI
+from openai import RateLimitError, APIConnectionError, APIStatusError
+
+
+# ==========================================
+# UNIVERSAL AI TERMINAL AGENT
+# ==========================================
+
+APP_NAME = "Universal AI Terminal Agent"
+VERSION = "1.0.0"
+
+MAX_HISTORY = 12
+MAX_RETRIES = 3
+
+
+# ==========================================
+# PROVIDER CONFIGURATION
+# ==========================================
+
+PROVIDERS = {
+    "groq": {
+        "base_url": "/".join([
+            "https:", "", "api" + ".groq.com",
+            "openai", "v1"
+        ]),
+        "model": "llama-3.3-70b-versatile",
+    },
+
+    "gemini": {
+        "base_url": "/".join([
+            "https:", "", "generativelanguage"
+            + ".googleapis.com",
+            "v1beta", "openai", ""
+        ]),
+        "model": "gemini-2.5-flash",
+    },
+
+    "openrouter": {
+        "base_url": "/".join([
+            "https:", "", "openrouter.ai",
+            "api", "v1"
+        ]),
+        "model": "openai/gpt-4o-mini",
+    },
+
+    "openai": {
+        "base_url": "/".join([
+            "https:", "", "api" + ".openai.com",
+            "v1"
+        ]),
+        "model": "gpt-4o-mini",
+    },
+}
+
+
+# ==========================================
+# PROVIDER DETECTION
+# ==========================================
+
+def detect_provider(api_key):
+
     key = api_key.strip()
-    
+
     if key.startswith("gsk_"):
-        return {
-            "name": "Groq",
-            "base_url": "https://" + "https://groq.com",
-            "model": "llama-3.3-70b-versatile"
-        }
+        return "groq"
+
     elif key.startswith("sk-or-"):
-        return {
-            "name": "OpenRouter",
-            "base_url": "https://" + "openrouter.ai/api/v1",
-            "model": "meta-llama/llama-3.3-70b-instruct:free"
-        }
-    elif key.startswith(("AIza", "AQ.")):
-        return {
-            "name": "Google Gemini",
-            "base_url": "https://" + "https://googleapis.com",
-            "model": "gemini-2.5-flash"
-        }
+        return "openrouter"
+
+    elif key.startswith("AIza") or key.startswith("AQ."):
+        return "gemini"
+
     elif key.startswith("sk-"):
-        return {
-            "name": "OpenAI / Compatible",
-            "base_url": "https://" + "https://openai.com",
-            "model": "gpt-4o-mini"
-        }
+        return "openai"
+
     return None
 
-# ============================================
-# INITIALIZATION
-# ============================================
-print("=" * 52)
-print("   Universal AI Terminal Agent")
-print("   Works with Gemini, Groq, OpenRouter, & OpenAI")
-print("=" * 52)
 
-api_key = os.environ.get("AI_API_KEY", "").strip()
-if not api_key:
-    api_key = input("Paste your API Key: ").strip()
+# ==========================================
+# API CLIENT
+# ==========================================
 
-config = detect_provider(api_key)
-if not config:
-    print("\n❌ Unrecognized API key format. Please verify your key.")
-    sys.exit(1)
+def create_client(api_key, provider):
 
-# Optional: Allow user to override the default model
-custom_model = input(f"Model [{config['model']}] (Press Enter for default): ").strip()
-active_model = custom_model if custom_model else config["model"]
+    config = PROVIDERS[provider]
 
-try:
-    client = OpenAI(api_key=api_key, base_url=config["base_url"])
-except Exception as e:
-    print(f"\n❌ Setup Error: {e}")
-    sys.exit(1)
+    return OpenAI(
+        api_key=api_key,
+        base_url=config["base_url"],
+        timeout=60.0,
+        max_retries=0,
+    )
 
-messages = [{"role": "system", "content": "You are a helpful, concise AI assistant."}]
 
-print("\n" + "=" * 52)
-print(f"   Provider : {config['name']}")
-print(f"   Model    : {active_model}")
-print("   Commands : 'clear' to reset | 'exit' to quit")
-print("=" * 52)
+# ==========================================
+# CHAT HISTORY
+# ==========================================
 
-# ============================================
-# MAIN CHAT LOOP
-# ============================================
-while True:
+def add_to_history(history, role, content):
+
+    history.append({
+        "role": role,
+        "content": content
+    })
+
+    while len(history) > MAX_HISTORY:
+        history.pop(0)
+
+
+# ==========================================
+# AI RESPONSE
+# ==========================================
+
+def generate_response(client, model, history):
+
+    for attempt in range(MAX_RETRIES):
+
+        try:
+
+            response = client.chat.completions.create(
+                model=model,
+                messages=history,
+                temperature=0.7,
+            )
+
+            return response.choices[0].message.content
+
+        except RateLimitError:
+
+            if attempt == MAX_RETRIES - 1:
+                return "Rate limit reached. Please try again later."
+
+            wait_time = 2 ** (attempt + 1)
+
+            print(
+                f"\nRate limited. Retrying in {wait_time} seconds..."
+            )
+
+            time.sleep(wait_time)
+
+        except APIConnectionError:
+
+            return (
+                "Connection error. Check your internet "
+                "connection and try again."
+            )
+
+        except APIStatusError as error:
+
+            return (
+                f"API Error ({error.status_code}): "
+                "Check your API key, model availability, "
+                "provider configuration and account limits."
+            )
+
+        except Exception as error:
+
+            return f"Unexpected error: {error}"
+
+    return "Unable to generate a response."
+
+
+# ==========================================
+# MAIN APPLICATION
+# ==========================================
+
+def main():
+
+    print("\n" + "=" * 45)
+    print(APP_NAME)
+    print("Version:", VERSION)
+    print("=" * 45)
+
+    print("\nSupported providers:")
+    print("Groq | Gemini | OpenRouter | OpenAI")
+
+    print("\nEnter your API key.")
+
     try:
-        user_input = input("\nYou: ").strip()
-        if not user_input:
-            continue
+        api_key = getpass("API Key: ").strip()
 
-        if user_input.lower() in ["exit", "quit", "bye"]:
-            print("Bot: Goodbye!")
+    except (EOFError, KeyboardInterrupt):
+        print("\nExiting...")
+        return
+
+    if not api_key:
+        print("Error: API key cannot be empty.")
+        return
+
+    provider = detect_provider(api_key)
+
+    if provider is None:
+        print("Error: Unsupported API key format.")
+        return
+
+    print(f"\nProvider detected: {provider.upper()}")
+
+    config = PROVIDERS[provider]
+
+    model = config["model"]
+
+    # Optional custom model selection
+    custom_model = input(
+        f"Model [{model}]: "
+    ).strip()
+
+    if custom_model:
+        model = custom_model
+
+    try:
+
+        client = create_client(api_key, provider)
+
+    except Exception as error:
+
+        print("Client initialization failed:", error)
+        return
+
+    history = [
+        {
+            "role": "system",
+            "content": (
+                "You are a helpful, accurate and intelligent "
+                "AI assistant. Give clear and useful answers."
+            )
+        }
+    ]
+
+    print("\n" + "=" * 45)
+    print("AI Agent is ready!")
+    print("Type 'exit' or 'quit' to stop.")
+    print("Type 'clear' to clear conversation memory.")
+    print("=" * 45)
+
+    while True:
+
+        try:
+
+            user_input = input("\nYou: ").strip()
+
+            if not user_input:
+                continue
+
+            if user_input.lower() in ["exit", "quit"]:
+                print("\nGoodbye!")
+                break
+
+            if user_input.lower() == "clear":
+
+                history = history[:1]
+
+                print("Conversation memory cleared.")
+                continue
+
+            add_to_history(
+                history,
+                "user",
+                user_input
+            )
+
+            answer = generate_response(
+                client,
+                model,
+                history
+            )
+
+            print("\nAI:", answer)
+
+            add_to_history(
+                history,
+                "assistant",
+                answer
+            )
+
+        except KeyboardInterrupt:
+
+            print("\n\nSession interrupted.")
             break
 
-        if user_input.lower() == "clear":
-            messages = [messages[0]]
-            print("Bot: Conversation memory cleared!")
-            continue
+        except EOFError:
 
-        messages.append({"role": "user", "content": user_input})
+            print("\nInput closed. Goodbye!")
+            break
 
-        # Keep last 12 messages to prevent token limit errors
-        if len(messages) > 13:
-            messages = [messages[0]] + messages[-12:]
+        except Exception as error:
 
-        print("Bot: ", end="", flush=True)
+            print("\nError:", error)
 
-        for attempt in range(3):
-            try:
-                response = client.chat.completions.create(
-                    model=active_model,
-                    messages=messages
-                )
-                reply = response.choices[0].message.content
-                print(reply)
-                messages.append({"role": "assistant", "content": reply})
-                break
-            except RateLimitError:
-                wait = (attempt + 1) * 3
-                print(f"\n[Rate limited. Retrying in {wait}s...]", end=" ", flush=True)
-                time.sleep(wait)
-            except Exception as e:
-                print(f"\n[API Error: {e}]")
-                messages.pop()
-                break
 
-        time.sleep(1)
+# ==========================================
+# ENTRY POINT
+# ==========================================
 
-    except (KeyboardInterrupt, EOFError):
-        print("\nBot: Session closed.")
-        break
+if __name__ == "__main__":
+    main()

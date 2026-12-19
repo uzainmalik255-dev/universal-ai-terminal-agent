@@ -8,7 +8,8 @@ from openai import OpenAI, RateLimitError
 # ============================================
 def detect_provider(api_key: str):
     key = api_key.strip()
-        if key.startswith("gsk_"):
+    
+    if key.startswith("gsk_"):
         return {
             "name": "Groq",
             "base_url": "https://groq.com",
@@ -31,7 +32,6 @@ def detect_provider(api_key: str):
             "name": "OpenAI / Compatible",
             "base_url": "https://openai.com",
             "model": "gpt-4o-mini"
-    
         }
     return None
 
@@ -88,8 +88,9 @@ while True:
             print("Bot: Conversation memory cleared!")
             continue
 
-        messages.append({"role": "user", "content": user_text := user_input})
+        messages.append({"role": "user", "content": user_input})
 
+        # Keep last 12 messages to prevent token limit errors
         if len(messages) > 13:
             messages = [messages[0]] + messages[-12:]
 

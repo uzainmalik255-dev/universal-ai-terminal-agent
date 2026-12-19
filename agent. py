@@ -12,25 +12,25 @@ def detect_provider(api_key: str):
     if key.startswith("gsk_"):
         return {
             "name": "Groq",
-            "base_url": "https://groq.com",
+            "base_url": "https://" + "https://groq.com",
             "model": "llama-3.3-70b-versatile"
         }
     elif key.startswith("sk-or-"):
         return {
             "name": "OpenRouter",
-            "base_url": "https://openrouter.ai",
+            "base_url": "https://" + "openrouter.ai/api/v1",
             "model": "meta-llama/llama-3.3-70b-instruct:free"
         }
     elif key.startswith(("AIza", "AQ.")):
         return {
             "name": "Google Gemini",
-            "base_url": "https://googleapis.com",
+            "base_url": "https://" + "https://googleapis.com",
             "model": "gemini-2.5-flash"
         }
     elif key.startswith("sk-"):
         return {
             "name": "OpenAI / Compatible",
-            "base_url": "https://openai.com",
+            "base_url": "https://" + "https://openai.com",
             "model": "gpt-4o-mini"
         }
     return None

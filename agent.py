@@ -126,53 +126,68 @@ def add_to_history(history, role, content):
 # AI RESPONSE
 # ==========================================
 
+
 def generate_response(client, model, history):
 
     for attempt in range(MAX_RETRIES):
 
         try:
-
             response = client.chat.completions.create(
                 model=model,
                 messages=history,
                 temperature=0.7,
             )
 
-            return response.choices[0].message.content
+            answer = response.choices[0].message.content
+
+            if not answer or not answer.strip():
+                return "Error: The AI returned an empty response."
+
+            return answer.strip()
 
         except RateLimitError:
-
             if attempt == MAX_RETRIES - 1:
                 return "Rate limit reached. Please try again later."
 
             wait_time = 2 ** (attempt + 1)
-
-            print(
-                f"\nRate limited. Retrying in {wait_time} seconds..."
-            )
-
+            print(f"\nRate limited. Retrying in {wait_time} seconds...")
             time.sleep(wait_time)
 
         except APIConnectionError:
-
             return (
                 "Connection error. Check your internet "
                 "connection and try again."
             )
 
         except APIStatusError as error:
+            status = error.status_code
 
-            return (
-                f"API Error ({error.status_code}): "
-                "Check your API key, model availability, "
-                "provider configuration and account limits."
-            )
+            if status == 401:
+                return "Authentication failed. Check your API key."
+
+            elif status == 403:
+                return "Access denied. Check your provider permissions."
+
+            elif status == 404:
+                return (
+                    f"Model or endpoint not found: {model}. "
+                    "Check model availability and provider configuration."
+                )
+
+            elif status >= 500:
+                if attempt < MAX_RETRIES - 1:
+                    wait_time = 2 ** (attempt + 1)
+                    print(f"\nServer error. Retrying in {wait_time} seconds...")
+                    time.sleep(wait_time)
+                    continue
+
+            return f"API Error ({status}): {error.message}"
 
         except Exception as error:
-
             return f"Unexpected error: {error}"
 
     return "Unable to generate a response."
+
 
 
 # ==========================================

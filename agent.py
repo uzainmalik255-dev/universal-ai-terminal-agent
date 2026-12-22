@@ -109,8 +109,17 @@ def add_to_history(history, role, content):
         "content": content
     })
 
-    while len(history) > MAX_HISTORY:
-        history.pop(0)
+    # Preserve the system prompt
+    system_message = history[0]
+
+    # Keep only the latest 12 conversation messages
+    conversation = history[1:]
+
+    if len(conversation) > MAX_HISTORY:
+        conversation = conversation[-MAX_HISTORY:]
+
+    history[:] = [system_message] + conversation
+
 
 
 # ==========================================

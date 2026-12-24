@@ -38,7 +38,7 @@ PROVIDERS = {
             + ".googleapis.com",
             "v1beta", "openai", ""
         ]),
-        "model": "gemini-2.5-flash","model": "openai/gpt-oss-120b",
+        "model": "gemini-2.5-flash",
     },
 
     "openrouter": {

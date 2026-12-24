@@ -1,0 +1,211 @@
+
+import unittest
+from unittest.mock import MagicMock, patch
+
+import httpx
+from openai import APIConnectionError, APIStatusError, RateLimitError
+
+import agent
+
+
+def make_api_error(error_class, status_code):
+    request = httpx.Request("POST", "https://example.com")
+    response = httpx.Response(status_code, request=request)
+
+    return error_class(
+        "Test API error",
+        response=response,
+        body={"error": "Test error"},
+    )
+
+
+class TestProviderDetection(unittest.TestCase):
+
+    def test_groq(self):
+        self.assertEqual(agent.detect_provider("gsk_test"), "groq")
+
+    def test_openrouter(self):
+        self.assertEqual(agent.detect_provider("sk-or-test"), "openrouter")
+
+    def test_gemini(self):
+        self.assertEqual(agent.detect_provider("AIza_test"), "gemini")
+
+    def test_gemini_alternative_prefix(self):
+        self.assertEqual(agent.detect_provider("AQ.test"), "gemini")
+
+    def test_openai(self):
+        self.assertEqual(agent.detect_provider("sk-test"), "openai")
+
+    def test_whitespace(self):
+        self.assertEqual(agent.detect_provider("  gsk_test  "), "groq")
+
+    def test_unknown_provider(self):
+        self.assertIsNone(agent.detect_provider("invalid_key"))
+
+
+class TestProviderConfiguration(unittest.TestCase):
+
+    def test_gemini_model(self):
+        self.assertEqual(
+            agent.PROVIDERS["gemini"]["model"],
+            "gemini-2.5-flash",
+        )
+
+    def test_all_providers_exist(self):
+        expected = {"groq", "gemini", "openrouter", "openai"}
+        self.assertEqual(set(agent.PROVIDERS.keys()), expected)
+
+
+class TestClientCreation(unittest.TestCase):
+
+    @patch("agent.OpenAI")
+    def test_create_client(self, mock_openai):
+        agent.create_client("test_key", "groq")
+
+        mock_openai.assert_called_once_with(
+            api_key="test_key",
+            base_url=agent.PROVIDERS["groq"]["base_url"],
+            timeout=60.0,
+            max_retries=0,
+        )
+
+
+class TestChatHistory(unittest.TestCase):
+
+    def test_history_limit(self):
+        history = [
+            {"role": "system", "content": "System prompt"}
+        ]
+
+        for i in range(15):
+            agent.add_to_history(history, "user", f"Message {i}")
+
+        self.assertEqual(len(history), 13)
+        self.assertEqual(history[0]["role"], "system")
+        self.assertEqual(history[0]["content"], "System prompt")
+        self.assertEqual(history[-1]["content"], "Message 14")
+        self.assertEqual(history[1]["content"], "Message 3")
+
+
+class TestGenerateResponse(unittest.TestCase):
+
+    def setUp(self):
+        self.client = MagicMock()
+        self.history = [
+            {"role": "system", "content": "You are helpful"}
+        ]
+
+    def test_successful_response(self):
+        response = MagicMock()
+        response.choices[0].message.content = "  Hello!  "
+
+        self.client.chat.completions.create.return_value = response
+
+        result = agent.generate_response(
+            self.client, "test-model", self.history
+        )
+
+        self.assertEqual(result, "Hello!")
+
+    def test_empty_response(self):
+        response = MagicMock()
+        response.choices[0].message.content = "   "
+
+        self.client.chat.completions.create.return_value = response
+
+        result = agent.generate_response(
+            self.client, "test-model", self.history
+        )
+
+        self.assertEqual(
+            result,
+            "Error: The AI returned an empty response.",
+        )
+
+    def test_connection_error(self):
+        request = httpx.Request("POST", "https://example.com")
+        error = APIConnectionError(
+            message="Connection failed",
+            request=request,
+        )
+
+        self.client.chat.completions.create.side_effect = error
+
+        result = agent.generate_response(
+            self.client, "test-model", self.history
+        )
+
+        self.assertIn("Connection error", result)
+
+    def test_authentication_error(self):
+        error = make_api_error(APIStatusError, 401)
+        self.client.chat.completions.create.side_effect = error
+
+        result = agent.generate_response(
+            self.client, "test-model", self.history
+        )
+
+        self.assertEqual(
+            result,
+            "Authentication failed. Check your API key.",
+        )
+
+    def test_access_denied(self):
+        error = make_api_error(APIStatusError, 403)
+        self.client.chat.completions.create.side_effect = error
+
+        result = agent.generate_response(
+            self.client, "test-model", self.history
+        )
+
+        self.assertIn("Access denied", result)
+
+    def test_model_not_found(self):
+        error = make_api_error(APIStatusError, 404)
+        self.client.chat.completions.create.side_effect = error
+
+        result = agent.generate_response(
+            self.client, "test-model", self.history
+        )
+
+        self.assertIn("Model or endpoint not found", result)
+
+    @patch("agent.time.sleep")
+    def test_rate_limit_retries(self, mock_sleep):
+        error = make_api_error(RateLimitError, 429)
+
+        self.client.chat.completions.create.side_effect = [
+            error, error, error
+        ]
+
+        result = agent.generate_response(
+            self.client, "test-model", self.history
+        )
+
+        self.assertIn("Rate limit reached", result)
+        self.assertEqual(
+            self.client.chat.completions.create.call_count, 3
+        )
+        self.assertEqual(mock_sleep.call_count, 2)
+
+    @patch("agent.time.sleep")
+    def test_server_error_retries(self, mock_sleep):
+        error = make_api_error(APIStatusError, 500)
+
+        self.client.chat.completions.create.side_effect = [
+            error, error, error
+        ]
+
+        result = agent.generate_response(
+            self.client, "test-model", self.history
+        )
+
+        self.assertIn("API Error (500)", result)
+        self.assertEqual(
+            self.client.chat.completions.create.call_count, 3
+        )
+        self.assertEqual(mock_sleep.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

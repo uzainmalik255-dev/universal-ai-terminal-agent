@@ -209,3 +209,5 @@ class TestGenerateResponse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+from contextlib import redirect_stdout
+import io

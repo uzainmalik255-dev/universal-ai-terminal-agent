@@ -322,40 +322,43 @@ class TestMainApplication(unittest.TestCase):
         self.assertIn("Goodbye!", output.getvalue())
 
     def test_clear_command(self):
-        output = io.StringIO()
-        client = MagicMock()
+    output = io.StringIO()
+    client = MagicMock()
+    captured_histories = []
 
-        with patch.object(
-            agent, "getpass", return_value="gsk_test"
-        ), patch(
-            "builtins.input",
-            side_effect=["", "first", "clear", "second", "exit"],
-        ), patch.object(
-            agent, "create_client", return_value=client
-        ), patch.object(
-            agent,
-            "generate_response",
-            side_effect=["answer1", "answer2"],
-        ) as mock_response:
-
-            with redirect_stdout(output):
-                agent.main()
-
-        self.assertIn(
-            "Conversation memory cleared",
-            output.getvalue(),
+    def fake_generate_response(client, model, history):
+        captured_histories.append(
+            [message.copy() for message in history]
         )
+        return f"answer{len(captured_histories)}"
 
-        second_history = mock_response.call_args_list[1].args[2]
+    with patch.object(agent, "getpass", return_value="gsk_test"), \
+         patch("builtins.input", side_effect=[
+             "", "first", "clear", "second", "exit"
+         ]), \
+         patch.object(agent, "create_client", return_value=client), \
+         patch.object(
+             agent,
+             "generate_response",
+             side_effect=fake_generate_response
+         ):
 
-        self.assertEqual(len(second_history), 2)
-        self.assertEqual(
-            second_history[0]["role"], "system"
-        )
-        self.assertEqual(
-            second_history[1]["content"], "second"
-        )
+        with redirect_stdout(output):
+            agent.main()
 
+    self.assertIn(
+        "Conversation memory cleared",
+        output.getvalue()
+    )
+
+    self.assertEqual(len(captured_histories), 2)
+
+    second_history = captured_histories[1]
+
+    self.assertEqual(len(second_history), 2)
+    self.assertEqual(second_history[0]["role"], "system")
+    self.assertEqual(second_history[1]["content"], "second")
+    
     def test_custom_model_selection(self):
         client = MagicMock()
 

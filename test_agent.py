@@ -1,5 +1,8 @@
 
 import unittest
+import io
+
+from contextlib import redirect_stdout
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -7,6 +10,10 @@ from openai import APIConnectionError, APIStatusError, RateLimitError
 
 import agent
 
+
+# ==========================================
+# API ERROR HELPER
+# ==========================================
 
 def make_api_error(error_class, status_code):
     request = httpx.Request("POST", "https://example.com")
@@ -19,13 +26,19 @@ def make_api_error(error_class, status_code):
     )
 
 
+# ==========================================
+# PROVIDER DETECTION TESTS
+# ==========================================
+
 class TestProviderDetection(unittest.TestCase):
 
     def test_groq(self):
         self.assertEqual(agent.detect_provider("gsk_test"), "groq")
 
     def test_openrouter(self):
-        self.assertEqual(agent.detect_provider("sk-or-test"), "openrouter")
+        self.assertEqual(
+            agent.detect_provider("sk-or-test"), "openrouter"
+        )
 
     def test_gemini(self):
         self.assertEqual(agent.detect_provider("AIza_test"), "gemini")
@@ -37,11 +50,17 @@ class TestProviderDetection(unittest.TestCase):
         self.assertEqual(agent.detect_provider("sk-test"), "openai")
 
     def test_whitespace(self):
-        self.assertEqual(agent.detect_provider("  gsk_test  "), "groq")
+        self.assertEqual(
+            agent.detect_provider("  gsk_test  "), "groq"
+        )
 
     def test_unknown_provider(self):
         self.assertIsNone(agent.detect_provider("invalid_key"))
 
+
+# ==========================================
+# PROVIDER CONFIGURATION TESTS
+# ==========================================
 
 class TestProviderConfiguration(unittest.TestCase):
 
@@ -56,6 +75,10 @@ class TestProviderConfiguration(unittest.TestCase):
         self.assertEqual(set(agent.PROVIDERS.keys()), expected)
 
 
+# ==========================================
+# CLIENT CREATION TESTS
+# ==========================================
+
 class TestClientCreation(unittest.TestCase):
 
     @patch("agent.OpenAI")
@@ -69,6 +92,10 @@ class TestClientCreation(unittest.TestCase):
             max_retries=0,
         )
 
+
+# ==========================================
+# CHAT HISTORY TESTS
+# ==========================================
 
 class TestChatHistory(unittest.TestCase):
 
@@ -86,6 +113,10 @@ class TestChatHistory(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Message 14")
         self.assertEqual(history[1]["content"], "Message 3")
 
+
+# ==========================================
+# AI RESPONSE TESTS
+# ==========================================
 
 class TestGenerateResponse(unittest.TestCase):
 
@@ -124,6 +155,7 @@ class TestGenerateResponse(unittest.TestCase):
 
     def test_connection_error(self):
         request = httpx.Request("POST", "https://example.com")
+
         error = APIConnectionError(
             message="Connection failed",
             request=request,
@@ -139,6 +171,7 @@ class TestGenerateResponse(unittest.TestCase):
 
     def test_authentication_error(self):
         error = make_api_error(APIStatusError, 401)
+
         self.client.chat.completions.create.side_effect = error
 
         result = agent.generate_response(
@@ -152,6 +185,7 @@ class TestGenerateResponse(unittest.TestCase):
 
     def test_access_denied(self):
         error = make_api_error(APIStatusError, 403)
+
         self.client.chat.completions.create.side_effect = error
 
         result = agent.generate_response(
@@ -162,6 +196,7 @@ class TestGenerateResponse(unittest.TestCase):
 
     def test_model_not_found(self):
         error = make_api_error(APIStatusError, 404)
+
         self.client.chat.completions.create.side_effect = error
 
         result = agent.generate_response(
@@ -183,9 +218,11 @@ class TestGenerateResponse(unittest.TestCase):
         )
 
         self.assertIn("Rate limit reached", result)
+
         self.assertEqual(
             self.client.chat.completions.create.call_count, 3
         )
+
         self.assertEqual(mock_sleep.call_count, 2)
 
     @patch("agent.time.sleep")
@@ -201,11 +238,17 @@ class TestGenerateResponse(unittest.TestCase):
         )
 
         self.assertIn("API Error (500)", result)
+
         self.assertEqual(
             self.client.chat.completions.create.call_count, 3
         )
+
         self.assertEqual(mock_sleep.call_count, 2)
 
+
+# ==========================================
+# MAIN APPLICATION TESTS
+# ==========================================
 
 class TestMainApplication(unittest.TestCase):
 
@@ -216,7 +259,10 @@ class TestMainApplication(unittest.TestCase):
             with redirect_stdout(output):
                 agent.main()
 
-        self.assertIn("API key cannot be empty", output.getvalue())
+        self.assertIn(
+            "API key cannot be empty",
+            output.getvalue(),
+        )
 
     def test_unsupported_api_key(self):
         output = io.StringIO()
@@ -225,7 +271,10 @@ class TestMainApplication(unittest.TestCase):
             with redirect_stdout(output):
                 agent.main()
 
-        self.assertIn("Unsupported API key format", output.getvalue())
+        self.assertIn(
+            "Unsupported API key format",
+            output.getvalue(),
+        )
 
     def test_cancelled_api_key_input(self):
         output = io.StringIO()
@@ -239,23 +288,34 @@ class TestMainApplication(unittest.TestCase):
     def test_client_initialization_failure(self):
         output = io.StringIO()
 
-        with patch.object(agent, "getpass", return_value="gsk_test"), \
-             patch("builtins.input", return_value=""), \
-             patch.object(agent, "create_client", side_effect=RuntimeError("init failed")):
-
+        with patch.object(
+            agent, "getpass", return_value="gsk_test"
+        ), patch(
+            "builtins.input", return_value=""
+        ), patch.object(
+            agent,
+            "create_client",
+            side_effect=RuntimeError("init failed"),
+        ):
             with redirect_stdout(output):
                 agent.main()
 
-        self.assertIn("Client initialization failed", output.getvalue())
+        self.assertIn(
+            "Client initialization failed",
+            output.getvalue(),
+        )
 
     def test_exit_command(self):
         output = io.StringIO()
         client = MagicMock()
 
-        with patch.object(agent, "getpass", return_value="gsk_test"), \
-             patch("builtins.input", side_effect=["", "exit"]), \
-             patch.object(agent, "create_client", return_value=client):
-
+        with patch.object(
+            agent, "getpass", return_value="gsk_test"
+        ), patch(
+            "builtins.input", side_effect=["", "exit"]
+        ), patch.object(
+            agent, "create_client", return_value=client
+        ):
             with redirect_stdout(output):
                 agent.main()
 
@@ -265,28 +325,50 @@ class TestMainApplication(unittest.TestCase):
         output = io.StringIO()
         client = MagicMock()
 
-        with patch.object(agent, "getpass", return_value="gsk_test"), \
-             patch("builtins.input", side_effect=["", "first", "clear", "second", "exit"]), \
-             patch.object(agent, "create_client", return_value=client), \
-             patch.object(agent, "generate_response", side_effect=["answer1", "answer2"]) as mock_response:
+        with patch.object(
+            agent, "getpass", return_value="gsk_test"
+        ), patch(
+            "builtins.input",
+            side_effect=["", "first", "clear", "second", "exit"],
+        ), patch.object(
+            agent, "create_client", return_value=client
+        ), patch.object(
+            agent,
+            "generate_response",
+            side_effect=["answer1", "answer2"],
+        ) as mock_response:
 
             with redirect_stdout(output):
                 agent.main()
 
-        self.assertIn("Conversation memory cleared", output.getvalue())
+        self.assertIn(
+            "Conversation memory cleared",
+            output.getvalue(),
+        )
 
         second_history = mock_response.call_args_list[1].args[2]
 
         self.assertEqual(len(second_history), 2)
-        self.assertEqual(second_history[-1]["content"], "second")
+        self.assertEqual(
+            second_history[0]["role"], "system"
+        )
+        self.assertEqual(
+            second_history[1]["content"], "second"
+        )
 
     def test_custom_model_selection(self):
         client = MagicMock()
 
-        with patch.object(agent, "getpass", return_value="gsk_test"), \
-             patch("builtins.input", side_effect=["custom-model", "hello", "exit"]), \
-             patch.object(agent, "create_client", return_value=client), \
-             patch.object(agent, "generate_response", return_value="Hello") as mock_response:
+        with patch.object(
+            agent, "getpass", return_value="gsk_test"
+        ), patch(
+            "builtins.input",
+            side_effect=["custom-model", "hello", "exit"],
+        ), patch.object(
+            agent, "create_client", return_value=client
+        ), patch.object(
+            agent, "generate_response", return_value="Hello"
+        ) as mock_response:
 
             agent.main()
 
@@ -295,7 +377,10 @@ class TestMainApplication(unittest.TestCase):
             "custom-model",
         )
 
+
+# ==========================================
+# TEST ENTRY POINT
+# ==========================================
+
 if __name__ == "__main__":
     unittest.main()
-from contextlib import redirect_stdout
-import io
